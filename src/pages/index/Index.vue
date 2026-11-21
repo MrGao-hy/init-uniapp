@@ -26,7 +26,7 @@ const singleDate = ref('');
 const rangeDate = ref('');
 
 const onSingleConfirm = (dates: string[]) => {
-    singleDate.value = dates[0] ?? '';
+    singleDate.value = dates[0];
 };
 
 const onRangeConfirm = (dates: string[]) => {
@@ -46,7 +46,11 @@ const sliderValue = ref(30);
             <text class="demo__title">Toast / Message</text>
             <hy-flex :gap="20">
                 <hy-button text="成功信息" @click="onToast"></hy-button>
-                <hy-button type="success" text="提示弹窗" @click="onMessage"></hy-button>
+                <hy-button
+                    type="success"
+                    text="提示弹窗"
+                    @click="onMessage"
+                ></hy-button>
             </hy-flex>
         </view>
 
