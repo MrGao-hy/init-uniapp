@@ -156,16 +156,24 @@ pnpm add @hy-app/ui
 
 > 必须优先查询组件文档。
 
+查询降级顺序（四级，上一级未找到才进入下一级，详见 6.4）：
+
+```text
+hy-app MCP → 本地技能书 llms-full.txt → 官网 https://www.hy-design-uni.top/ → 源码 node_modules/@hy-app/ui
+```
+
 MCP 查询顺序：
 
 ```text
 search_components
         ↓
-get_component_api
+get_component_api(section=all, detail=false)
         ↓
-get_component_examples
+get_component_api(section="exposes") 查询组件 Methods
         ↓
 check_platform_support
+        ↓
+get_component_examples(listOnly=true)
         ↓
 validate_component_usage
 ```
@@ -176,23 +184,165 @@ validate_component_usage
 
 MCP 查询组件时：
 
-> 删除 `hy-` 前缀，并转换为 PascalCase。
+> 统一使用小写 kebab-case，`hy-` 前缀可带可不带。
 
 例如：
 
 ```text
-hy-button        → Button
-hy-count-down    → CountDown
-hy-form-item     → FormItem
-hy-swipe-action  → SwipeAction
-hy-config-provider → ConfigProvider
+hy-button            → componentName: hy-button / button
+hy-count-down        → componentName: hy-count-down / count-down
+hy-form-item         → componentName: hy-form-item / form-item
+hy-swipe-action      → componentName: hy-swipe-action / swipe-action
+hy-config-provider   → componentName: hy-config-provider / config-provider
 ```
 
-禁止：
+hy-app MCP 匹配行为：
+
+* 名称统一转小写后匹配，大小写不敏感
+* `hy-` 前缀自动兼容：传 `button` 会自动补成 `hy-button`，传 `hy-button` 也会去掉前缀重查
+* 不会做驼峰与连字符转换：`CountDown` 转小写后是 `countdown`，与索引中的 `count-down` 不一致，会返回「未找到组件」
+
+---
+
+## 6.2 不规范名称归一化
+
+遇到以下不规范名称时：
+
+> 必须先转换成规范 kebab-case，再调用 MCP。
+
+| 输入（不规范） | 问题 | 转换后 |
+| ------------- | ---------- | ------------- |
+| `HyForm` | PascalCase | `hy-form` |
+| `hyForm` | camelCase | `hy-form` |
+| `hy_form` | snake_case | `hy-form` |
+| `" form "` | 首尾空格 | `form` |
+| `CountDown` | 驼峰 | `count-down` |
+| `FormItem` | 驼峰 | `form-item` |
+
+归一化步骤：
 
 ```text
-componentName: hy-button
+1. 去掉首尾空格
+2. 大小写边界拆词：hyForm → hy-Form、HYForm → HY-Form
+3. 统一转小写
+4. 下划线转连字符：hy_form → hy-form
 ```
+
+禁止把未归一化的名称直接传给 MCP：
+
+```text
+get_component_api(componentName: "HyForm")    ✗ 未找到组件
+get_component_api(componentName: "hy-form")   ✓
+```
+
+生成的代码中组件名同样必须使用规范 kebab-case：
+
+```vue
+<hy-form-item></hy-form-item>
+```
+
+---
+
+## 6.3 search_components 用法
+
+* 支持中文关键词：`query: "按钮"`、`query: "倒计时"`
+* 支持英文子串模糊匹配：`query: "count"` 可搜到 `hy-count-down`
+* 可选 `category` 按分类过滤：
+
+```text
+基础组件 / 页面布局 / 列表与内容 / 数据与状态 / 表单录入
+数据选择 / 弹层与反馈 / 导航与操作 / 业务组件 / 其他组件
+```
+
+* 最多返回 10 条结果
+* 搜索关键词同样遵循 6.2 归一化规则
+
+查询失败时的兜底：
+
+```text
+get_component_api 返回「未找到组件」
+        ↓
+按 6.2 归一化名称后重试
+        ↓
+仍失败则改用 search_components，用更短关键词或中文模糊搜索
+        ↓
+从结果 name 字段取准确组件名
+        ↓
+重新调用 get_component_api
+```
+
+---
+
+## 6.4 四级降级查询
+
+组件 Props / Events / Methods、Hook、工具函数统一按以下顺序查询，上一级未找到才进入下一级：
+
+```text
+hy-app MCP
+        ↓ 未找到或不可用
+本地技能书 references/llms-full.txt
+        ↓ 没有
+官网 https://www.hy-design-uni.top/
+        ↓ 没有
+源码 node_modules/@hy-app/ui
+```
+
+### 第 1 级：hy-app MCP
+
+先调用 hy-app MCP 服务查询组件属性：
+
+| 查询目标 | MCP 工具 |
+| ------- | ------- |
+| 组件检索 | `search_components` |
+| Props / Events / Slots | `get_component_api(section=all, detail=false)` |
+| Methods | `get_component_api(section="exposes")` |
+| Hook | `get_hook_doc` |
+| 平台兼容性 | `check_platform_support` |
+| 示例 / 用法校验 | `get_component_examples`、`validate_component_usage` |
+
+完整流程按本节开头的 MCP 查询顺序执行，组件名遵循 6.1 / 6.2 规则。
+
+MCP 未找到组件或服务不可用：
+
+> 直接进入第 2 级本地技能书，禁止在本级跳去读源码。
+
+### 第 2 级：本地技能书 llms-full.txt
+
+```text
+references/llms-full.txt
+```
+
+* 官网全站文档离线聚合，约 1.5MB / 3.8 万行，直接读取本地文件，无需联网
+* 禁止整体读取：先按 `url:` 标记定位小节，只读取目标片段
+* 带 `/en/` 前缀为英文页，不带前缀为中文页，优先读中文页
+
+| 查询目标 | 定位标记 |
+| ------- | ------- |
+| 组件 | `url: /components<Name>.md`，如 `url: /componentscountDown.md` |
+| 工具函数 | `url: /api<Name>.md`，如 `url: /apiunitSwitch.md` |
+| Hook | Hooks 章节，按 `## useToast` 等 Hook 名定位 |
+
+内容滞后时从官网重新下载更新：`https://www.hy-design-uni.top/llms-full.txt`
+
+### 第 3 级：官网
+
+```text
+https://www.hy-design-uni.top/components/<Name>.html
+```
+
+* 文档名使用小驼峰且不带 `hy-` 前缀：`hy-count-down` → `countDown`、`hy-form-item` → `formItem`
+* 工具函数页为 `/api/<Name>.html`
+* 使用 WebFetch 抓取页面并提取 API 表格
+* 页面 404 说明无独立文档页，直接进入第 4 级
+
+### 第 4 级：源码
+
+```text
+node_modules/@hy-app/ui
+```
+
+* Methods：查组件源码 `defineExpose` 与 `I*Expose` 类型
+* Props / 类型定义：查 `.d.ts`
 
 ---
 
@@ -203,7 +353,7 @@ componentName: hy-button
 * Props
 * Events
 * Slots
-* Methods
+* Exposes
 * v-model
 * Hook 参数
 * 默认值
@@ -213,9 +363,11 @@ componentName: hy-button
 优先从：
 
 1. MCP
-2. node_modules 源码
-3. `.d.ts`
-4. 项目已有使用方式
+2. 本地技能书 `references/llms-full.txt`
+3. 官网 https://www.hy-design-uni.top/
+4. node_modules 源码
+5. `.d.ts`
+6. 项目已有使用方式
 
 确认。
 
@@ -261,7 +413,19 @@ uni-app 官方组件
 * Queue
 * Translate
 
-优先查询：
+查询顺序遵循 6.4 四级降级：
+
+```text
+hy-app MCP（get_hook_doc 等 Hook 文档）
+        ↓ 未找到
+llms-full.txt Hooks 章节（references/llms-full.txt，按 ## useToast 等 Hook 名定位）
+        ↓ 没有
+官网 https://www.hy-design-uni.top/
+        ↓ 没有
+源码 node_modules/@hy-app/ui
+```
+
+本地速查，优先级低于 MCP 与线上文档：
 
 ```text
 references/hooks.md
